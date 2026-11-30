@@ -1,0 +1,59 @@
+name: Build Pixel Notes APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Prepare project
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          mkdir -p app/src/main/java/com/pixel/notes
+          cp MainActivity.kt app/src/main/java/com/pixel/notes/
+          cat > settings.gradle <<'GRADLE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = 'PixelNotes'
+          include ':app'
+          GRADLE
+          cat > app/build.gradle <<'GRADLE'
+          plugins {
+            id 'com.android.application' version '8.5.2'
+            id 'org.jetbrains.kotlin.android' version '1.9.24'
+          }
+          android {
+            namespace 'com.pixel.notes'
+            compileSdk 35
+            defaultConfig { applicationId 'com.pixel.notes'; minSdk 26; targetSdk 32; versionCode 1; versionName '1.0' }
+            compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+            kotlinOptions { jvmTarget = '17' }
+          }
+          GRADLE
+          cat > app/src/main/AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+            <application android:label="Pixel Notes" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+              <service android:name=".NotesService" android:exported="false"/>
+            </application>
+          </manifest>
+          XML
+      - name: Build APK
+        run: gradle :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pixel-Notes-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
