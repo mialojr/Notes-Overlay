@@ -83,7 +83,19 @@ class NotesService: Service(){
     private val shade=25
     private var hiddenBoard=false
     private var capturing=false
-    private lateinit var eye:Button
+    private lateinit var eye:EyeView
+    private var eyeAnimation:android.animation.ValueAnimator?=null
+    private inner class EyeView:View(this@NotesService){
+        var openness=1f
+        private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.WHITE;strokeWidth=dp(1).toFloat();style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND}
+        override fun onDraw(c:Canvas){
+            val x=width/2f; val y=height/2f; val w=dp(7).toFloat(); val h=dp(5)*openness
+            val path=Path().apply{moveTo(x-w,y);quadTo(x,y-2*h,x+w,y);quadTo(x,y+2*h,x-w,y);close()}
+            c.drawPath(path,pen); if(openness>.12f)c.drawOval(x-dp(2),y-dp(2)*openness,x+dp(2),y+dp(2)*openness,pen)
+        }
+    }
+    private fun resetEye(){eyeAnimation?.cancel();if(::eye.isInitialized){eye.openness=if(hiddenBoard)0f else 1f;eye.invalidate()}}
+    private fun previewEye(){resetEye();eyeAnimation=android.animation.ValueAnimator.ofFloat(eye.openness,if(hiddenBoard)1f else 0f).apply{duration=500;interpolator=android.view.animation.LinearInterpolator();addUpdateListener{eye.openness=it.animatedValue as Float;eye.invalidate()};start()}}
     private var touchDot:View?=null
     private var session=""
     private var dialog:AlertDialog?=null
@@ -221,8 +233,7 @@ class NotesService: Service(){
         bp.alpha=if(pass).79f else 1f
         wm.updateViewLayout(board,bp)
         if(::eye.isInitialized){
-            eye.text=if(hiddenBoard)"⊘" else "◉"
-            eye.invalidate()
+            resetEye()
         }
         refresh()
     }
@@ -270,7 +281,7 @@ class NotesService: Service(){
 
         panel.addView(miniRow)
 
-        eye=compactButton("◉").apply{
+        eye=EyeView().apply{
             alpha=.65f
             visibility=View.GONE
             contentDescription="Afficher ou masquer les notes"
@@ -293,7 +304,7 @@ class NotesService: Service(){
         }
         val dot=object:View(this){
             private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=0xAAFFFFFF.toInt()}
-            override fun onDraw(canvas:Canvas){canvas.drawCircle(width/2f,height/2f,dp(2).toFloat(),paint)}
+            override fun onDraw(canvas:Canvas){canvas.drawCircle(width/2f,dp(3).toFloat(),1.5f*resources.displayMetrics.density,paint)}
         }.apply{
             contentDescription="Déplier ou masquer les notes"
             isClickable=true
@@ -407,9 +418,9 @@ class NotesService: Service(){
             mini.alpha=if(collapsed).85f else 1f
             mini.text=if(collapsed)"⌄" else "⌃"
             mini.includeFontPadding=!collapsed
-            eye.includeFontPadding=false
-            mini.translationY=if(collapsed)-dp(2).toFloat() else 0f
-            eye.translationY=if(collapsed)dp(1).toFloat() else 0f
+            
+            mini.translationY=0f
+            eye.translationY=0f
             mini.contentDescription=if(collapsed)"Déplier le panneau" else "Réduire le panneau"
 
             mini.layoutParams=LinearLayout.LayoutParams(
@@ -425,14 +436,14 @@ class NotesService: Service(){
             wm.updateViewLayout(panel,pp)
             if(collapsed){
                 val top=if(Build.VERSION.SDK_INT>=30)wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top else resources.getIdentifier("status_bar_height","dimen","android").let{if(it>0)resources.getDimensionPixelSize(it) else dp(32)}
-                dotParams.x=prefs.getInt("dot_x_v2",pp.x).coerceIn(0,(screenSize().x-dotParams.width).coerceAtLeast(0))
-                dotParams.y=prefs.getInt("dot_y_v2",top).coerceIn(top,(screenSize().y-dotParams.height).coerceAtLeast(top))
+                dotParams.x=prefs.getInt("dot_x_v3",pp.x).coerceIn(0,(screenSize().x-dotParams.width).coerceAtLeast(0))
+                dotParams.y=prefs.getInt("dot_y_v3",top).coerceIn(top,(screenSize().y-dotParams.height).coerceAtLeast(top))
                 if(!dot.isAttachedToWindow)wm.addView(dot,dotParams)
                 panel.post{
-                    if(collapsed && dot.isAttachedToWindow && !prefs.contains("dot_x_v2")){
+                    if(collapsed && dot.isAttachedToWindow && !prefs.contains("dot_x_v3")){
                         val loc=IntArray(2)
                         mini.getLocationOnScreen(loc)
-                        dotParams.x=(loc[0]+mini.width/2-dotParams.width/2).coerceIn(0,(screenSize().x-dotParams.width).coerceAtLeast(0))
+                        dotParams.x=(loc[0]+mini.width+dp(1)-dotParams.width/2).coerceIn(0,(screenSize().x-dotParams.width).coerceAtLeast(0))
                         wm.updateViewLayout(dot,dotParams)
                     }
                 }
@@ -506,11 +517,12 @@ class NotesService: Service(){
                     startX=e.rawX;startY=e.rawY
                     dotX=dotParams.x;dotY=dotParams.y
                     dragging=false;held=false
+                    previewEye()
                     handler.postDelayed(hold,500L)
                 }
                 MotionEvent.ACTION_MOVE->{
                     if(!held && hypot(e.rawX-startX,e.rawY-startY)>dp(8)){
-                        dragging=true;handler.removeCallbacks(hold)
+                        dragging=true;handler.removeCallbacks(hold);resetEye()
                     }
                     if(dragging){
                         val size=screenSize()
@@ -522,16 +534,17 @@ class NotesService: Service(){
                 }
                 MotionEvent.ACTION_UP->{
                     handler.removeCallbacks(hold)
-                    if(dragging)prefs.edit().putInt("dot_x_v2",dotParams.x).putInt("dot_y_v2",dotParams.y).apply()
+                    resetEye()
+                    if(dragging)prefs.edit().putInt("dot_x_v3",dotParams.x).putInt("dot_y_v3",dotParams.y).apply()
                     else if(!held)v.performClick()
                 }
-                MotionEvent.ACTION_CANCEL->handler.removeCallbacks(hold)
+                MotionEvent.ACTION_CANCEL->{handler.removeCallbacks(hold);resetEye()}
             }
             true
         }
         dot.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener{
             override fun onViewAttachedToWindow(v:View){}
-            override fun onViewDetachedFromWindow(v:View){handler.removeCallbacks(hold)}
+            override fun onViewDetachedFromWindow(v:View){handler.removeCallbacks(hold);resetEye()}
         })
 
         fun button(s:String,a:(Button)->Unit){
