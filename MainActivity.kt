@@ -129,6 +129,8 @@ class NotesService: Service(){
 
     private fun obj(k:String,x:Float,y:Float,w:Float,h:Float)=JSONObject()
         .put("kind",k)
+        .put("originalW",w.toDouble())
+        .put("originalH",h.toDouble())
         .put("x",x.toDouble())
         .put("y",y.toDouble())
         .put("w",w.toDouble())
@@ -154,10 +156,11 @@ class NotesService: Service(){
         i?.getStringExtra("image")?.let{ name ->
             checkpoint()
             val b=bitmap(name)
-            val w=dp(180).toFloat()
-            val h=if(b!=null)w*b.height/b.width else w
+            val capture=i?.getBooleanExtra("captureDone",false)==true
+            val w=if(capture) i!!.getIntExtra("cropW",b?.width?:1).toFloat() else dp(180).toFloat()
+            val h=if(capture) i!!.getIntExtra("cropH",b?.height?:1).toFloat() else if(b!=null)w*b.height/b.width else w
             items.add(
-                obj("image",dp(30).toFloat(),dp(100).toFloat(),w,h)
+                obj("image",if(capture)i!!.getIntExtra("cropX",0).toFloat() else dp(30).toFloat(),if(capture)i!!.getIntExtra("cropY",0).toFloat() else dp(100).toFloat(),w,h)
                     .put("file",name)
                     .put("frame",if(i?.getBooleanExtra("captureDone",false)==true)"none" else "polaroid")
                     .put("text","")
@@ -192,7 +195,7 @@ class NotesService: Service(){
             val o=BitmapFactory.Options().apply{inJustDecodeBounds=true}
             BitmapFactory.decodeFile(f.path,o)
             var sample=1
-            while(max(o.outWidth,o.outHeight)/sample>1600)sample*=2
+            // Preserve source pixels for exact-size captures.
             val b=BitmapFactory.decodeFile(f.path,BitmapFactory.Options().apply{inSampleSize=sample})
             if(b!=null)images[name]=b
             b
@@ -894,10 +897,18 @@ class NotesService: Service(){
                 checkpoint()
                 val w=o.f("w")
                 val h=o.f("h")
-                slider("Taille %",100,25,300){
-                    o.put("w",(w*it/100).toDouble())
-                    o.put("h",(h*it/100).toDouble())
+                slider("Taille %",100,1,300){
+                    o.put("w",(w*it/100).coerceAtLeast(1f).toDouble())
+                    o.put("h",(h*it/100).coerceAtLeast(1f).toDouble())
                 }
+            },
+            "Taille originale" to {
+                checkpoint()
+                val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                if(o.optString("kind")=="image") BitmapFactory.decodeFile(File(filesDir,o.optString("file")).path,bounds)
+                o.put("w",(if(bounds.outWidth>0)bounds.outWidth.toFloat() else o.f("originalW",o.f("w"))).toDouble())
+                o.put("h",(if(bounds.outHeight>0)bounds.outHeight.toFloat() else o.f("originalH",o.f("h"))).toDouble())
+                refresh()
             },
             "Cadre" to {
                 menu("Cadre",
@@ -1013,6 +1024,12 @@ class NotesService: Service(){
         private var startAngle=0f
         private var initialAngle=0f
 
+        private fun selectionRect(w:Float,h:Float):RectF {
+            val ex=max(0f,(dp(80)-w)/2f)
+            val ey=max(0f,(dp(64)-h)/2f)
+            return RectF(-ex,-ey,w+ex,h+ey)
+        }
+
         private fun matrix(o:JSONObject)=Matrix().apply{
             postRotate(o.f("angle"),o.f("w")/2,o.f("h")/2)
             postTranslate(o.f("x"),o.f("y"))
@@ -1122,11 +1139,11 @@ class NotesService: Service(){
 
                     if(kind=="image"){
                         val frame=o.optString("frame")
-                        val pad=if(frame=="none")0f else dp(5).toFloat()
-                        val bottom=if(frame=="polaroid")dp(30).toFloat() else pad
+                        val pad=if(frame=="none")0f else min(dp(5).toFloat(),min(w,h)*0.2f)
+                        val bottom=if(frame=="polaroid")min(dp(30).toFloat(),h*0.4f) else pad
 
                         bitmap(o.optString("file"))?.let{
-                            c.drawBitmap(it,null,RectF(pad,pad,w-pad,(h-bottom).coerceAtLeast(pad+1)),p)
+                            c.drawBitmap(it,null,RectF(pad,pad,w-pad,h-bottom),p)
                         }
                     }
 
@@ -1146,37 +1163,38 @@ class NotesService: Service(){
                     c.restoreToCount(layer)
 
                     if(i==selected&&!through&&tool=="move"){
+                        val r=selectionRect(w,h)
                         p.color=Color.CYAN
                         p.style=Paint.Style.STROKE
                         p.strokeWidth=2f
-                        c.drawRect(0f,0f,w,h,p)
+                        c.drawRect(r,p)
 
                         p.style=Paint.Style.FILL
                         p.color=0xFF334155.toInt()
-                        c.drawCircle(dp(12).toFloat(),-dp(12).toFloat(),dp(9).toFloat(),p)
+                        c.drawCircle(r.left+dp(12),r.top-dp(18),dp(9).toFloat(),p)
 
                         p.color=Color.WHITE
                         p.textSize=dp(15).toFloat()
-                        c.drawText("⚙",dp(5).toFloat(),-dp(7).toFloat(),p)
+                        c.drawText("⚙",r.left+dp(5),r.top-dp(13),p)
 
                         if(!o.optBoolean("locked")){
                             p.color=0xFF334155.toInt()
-                            c.drawCircle(w-dp(12),-dp(12).toFloat(),dp(9).toFloat(),p)
+                            c.drawCircle(r.centerX(),r.top-dp(18),dp(9).toFloat(),p)
 
                             p.color=Color.WHITE
-                            c.drawText("⟳",w-dp(19),-dp(7).toFloat(),p)
+                            c.drawText("⟳",r.centerX()-dp(7),r.top-dp(13),p)
 
-                            for(hx in listOf(0f,w/2,w))
-                                for(hy in listOf(0f,h/2,h))
-                                    if(!(hx==w/2&&hy==h/2))
+                            for(hx in listOf(r.left,r.centerX(),r.right))
+                                for(hy in listOf(r.top,r.centerY(),r.bottom))
+                                    if(!(hx==r.centerX()&&hy==r.centerY()))
                                         c.drawCircle(hx,hy,dp(4).toFloat(),p)
 
                             p.color=Color.RED
-                            c.drawCircle(w+dp(12),-dp(12).toFloat(),dp(9).toFloat(),p)
+                            c.drawCircle(r.right-dp(12),r.top-dp(18),dp(9).toFloat(),p)
 
                             p.color=Color.WHITE
                             p.textSize=dp(15).toFloat()
-                            c.drawText("×",w+dp(7),-dp(7).toFloat(),p)
+                            c.drawText("×",r.right-dp(17),r.top-dp(13),p)
                         }
                     }
                 }
@@ -1204,13 +1222,14 @@ class NotesService: Service(){
                         val q=local(sel,x,y)
                         val w=sel.f("w")
                         val h=sel.f("h")
+                        val r=selectionRect(w,h)
 
-                        if(hypot(q[0]-dp(12),q[1]+dp(12))<dp(15)){
+                        if(hypot(q[0]-r.left-dp(12),q[1]-r.top+dp(18))<dp(15)){
                             elementMenu()
                             return true
                         }
 
-                        if(!sel.optBoolean("locked")&&hypot(q[0]-w-dp(12),q[1]+dp(12))<dp(15)){
+                        if(!sel.optBoolean("locked")&&hypot(q[0]-r.right+dp(12),q[1]-r.top+dp(18))<dp(15)){
                             checkpoint()
                             items.removeAt(selected)
                             selected=-1
@@ -1218,7 +1237,7 @@ class NotesService: Service(){
                             return true
                         }
 
-                        if(!sel.optBoolean("locked")&&hypot(q[0]-w+dp(12),q[1]+dp(12))<dp(11)){
+                        if(!sel.optBoolean("locked")&&hypot(q[0]-r.centerX(),q[1]-r.top+dp(18))<dp(11)){
                             checkpoint()
                             active=sel
                             rotating=true
@@ -1229,10 +1248,10 @@ class NotesService: Service(){
 
                         if(!sel.optBoolean("locked")){
                             val near=dp(12)
-                            resizeX=if(abs(q[0])<near)-1 else if(abs(q[0]-w)<near)1 else 0
-                            resizeY=if(abs(q[1])<near)-1 else if(abs(q[1]-h)<near)1 else 0
+                            resizeX=if(abs(q[0]-r.left)<near)-1 else if(abs(q[0]-r.right)<near)1 else 0
+                            resizeY=if(abs(q[1]-r.top)<near)-1 else if(abs(q[1]-r.bottom)<near)1 else 0
 
-                            if((resizeX!=0||resizeY!=0)&&q[0]>=-near&&q[0]<=w+near&&q[1]>=-near&&q[1]<=h+near){
+                            if((resizeX!=0||resizeY!=0)&&q[0]>=r.left-near&&q[0]<=r.right+near&&q[1]>=r.top-near&&q[1]<=r.bottom+near){
                                 checkpoint()
                                 active=sel
                                 resizing=true
@@ -1245,7 +1264,7 @@ class NotesService: Service(){
                         }
                     }
 
-                    val i=hit(x,y)
+                    val i=if(tool=="move"&&sel!=null&&sel.optString("kind")!="stroke"&&!sel.optBoolean("hidden")&&local(sel,x,y).let{selectionRect(sel.f("w"),sel.f("h")).contains(it[0],it[1])}) selected else hit(x,y)
 
                     if(tool=="move"||tool=="erase"){
                         selected=i
@@ -1304,8 +1323,8 @@ class NotesService: Service(){
                             val dx=(x-sx)*co+(y-sy)*si
                             val dy=-(x-sx)*si+(y-sy)*co
 
-                            val nw=(originalW+resizeX*dx).coerceAtLeast(dp(48).toFloat())
-                            val nh=(originalH+resizeY*dy).coerceAtLeast(dp(48).toFloat())
+                            val nw=(originalW+resizeX*dx).coerceAtLeast(1f)
+                            val nh=(originalH+resizeY*dy).coerceAtLeast(1f)
                             val dw=nw-originalW
                             val dh=nh-originalH
                             val cx=resizeX*dw/2
@@ -1638,7 +1657,7 @@ class CaptureService:Service(){
                         if(e.y>=height-64*density){
                             if(e.x<width/2){
                                 finishCapture(null)
-                            }else if(abs(x1-x0)>8&&abs(y1-y0)>8){
+                            }else if(abs(x1-x0)>=1&&abs(y1-y0)>=1){
                                 try{
                                     val l=(min(x0,x1)*b.width/width).toInt().coerceIn(0,b.width-1)
                                     val t=(min(y0,y1)*b.height/height).toInt().coerceIn(0,b.height-1)
@@ -1652,7 +1671,7 @@ class CaptureService:Service(){
                                         part.compress(Bitmap.CompressFormat.PNG,100,it)
                                     }
 
-                                    finishCapture(f.name)
+                                    finishCapture(f.name,l,t,r-l,bot-t)
                                 }catch(ex:Exception){
                                     finishCapture(null)
                                 }
@@ -1701,7 +1720,7 @@ class CaptureService:Service(){
         }
     }
 
-    private fun finishCapture(name:String?){
+    private fun finishCapture(name:String?,x:Int=0,y:Int=0,w:Int=0,h:Int=0){
         if(finished)return
         finished=true
 
@@ -1717,7 +1736,7 @@ class CaptureService:Service(){
             Intent(this,NotesService::class.java)
                 .putExtra("captureDone",true)
                 .apply{
-                    if(name!=null)putExtra("image",name)
+                    if(name!=null){putExtra("image",name);putExtra("cropX",x);putExtra("cropY",y);putExtra("cropW",w);putExtra("cropH",h)}
                 }
         )
 
