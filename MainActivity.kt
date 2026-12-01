@@ -244,6 +244,37 @@ class NotesService: Service(){
         }
         wm.addView(board,bp)
         createPanel()
+        board.post { addWelcomeGift() }
+    }
+
+    private fun addWelcomeGift(){
+        if(prefs.getBoolean("personal_gift_shown",false))return
+        if(board.width<=0 || board.height<=0)return
+        val size=dp(64).coerceAtLeast(1)
+        val gap=dp(12)
+        val width=2*size+gap
+        val left=(board.width-width)/2f
+        val top=(board.height-size)/2f
+        try{
+            val b=Bitmap.createBitmap(width,size,Bitmap.Config.ARGB_8888)
+            val c=Canvas(b)
+            val p=Paint(Paint.ANTI_ALIAS_FLAG).apply{
+                textSize=size*0.78f
+                textAlign=Paint.Align.CENTER
+                color=Color.BLACK
+            }
+            val baseline=size/2f-(p.ascent()+p.descent())/2f
+            c.drawText("🍀",size/2f,baseline,p)
+            c.drawText("🖤",size+gap+size/2f,baseline,p)
+            val name="welcome_gift.png"
+            File(filesDir,name).outputStream().use{b.compress(Bitmap.CompressFormat.PNG,100,it)}
+            images[name]=b
+            items.add(obj("image",left,top,width.toFloat(),size.toFloat())
+                .put("file",name).put("frame","none").put("text","").put("giftTransparent",true))
+            prefs.edit().putBoolean("personal_gift_shown",true).apply()
+            selected=-1
+            refresh()
+        }catch(e:Exception){android.util.Log.e("NotesOverlay","Welcome gift",e)}
     }
 
     private fun showGuide(firstLaunch:Boolean=false){
@@ -363,9 +394,22 @@ class NotesService: Service(){
             bar.addView(Button(this).apply{text=label;setOnClickListener{applyStyle(k)}},LinearLayout.LayoutParams(0,dp(44),1f))
         }
         val palette=LinearLayout(this);root.addView(palette)
-        for(col in listOf(Color.BLACK,Color.WHITE,Color.RED,Color.BLUE,Color.GREEN,Color.YELLOW,Color.MAGENTA))palette.addView(View(this).apply{background=bg(col);setOnClickListener{applyStyle("color",col)}},LinearLayout.LayoutParams(0,dp(30),1f))
+        val custom=Button(this).apply{text="Couleur du texte"}
+        palette.addView(custom,LinearLayout.LayoutParams(-1,-2))
+        val controls=LinearLayout(this).apply{orientation=1;visibility=View.GONE}
+        var selectionA=0;var selectionB=0
+        addColorControls(controls,o.optInt("textColor",Color.BLACK)){c->
+            e.setSelection(selectionA.coerceIn(0,e.length()),selectionB.coerceIn(0,e.length()))
+            applyStyle("color",c)
+        }
+        custom.setOnClickListener{
+            selectionA=min(e.selectionStart,e.selectionEnd).coerceAtLeast(0)
+            selectionB=max(e.selectionStart,e.selectionEnd).coerceAtLeast(selectionA)
+            controls.visibility=if(controls.visibility==View.VISIBLE)View.GONE else View.VISIBLE
+        }
+        root.addView(controls)
         root.addView(e)
-        show("Texte et mise en forme",root,ok={
+        show("Texte et mise en forme",ScrollView(this).apply{addView(root)},ok={
             checkpoint()
             val t=e.text;val a=JSONArray()
             for(x in t.getSpans(0,t.length,Any::class.java)){
@@ -386,15 +430,18 @@ class NotesService: Service(){
         checkpoint()
         val root=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(8),dp(12),dp(8))}
         val row=LinearLayout(this);root.addView(row)
-        for(k in listOf("color","textColor")){
-            val col=LinearLayout(this).apply{orientation=1};row.addView(col,LinearLayout.LayoutParams(0,-2,1f))
-            col.addView(TextView(this).apply{text=if(k=="color")"Fond" else "Texte"})
-            if(k=="color")col.addView(object:View(this){override fun onDraw(c:Canvas){val p=Paint();for(i in 0..3)for(j in 0..3){p.color=if((i+j)%2==0)Color.WHITE else Color.LTGRAY;c.drawRect(i*width/4f,j*height/4f,(i+1)*width/4f,(j+1)*height/4f,p)}}}.apply{setOnClickListener{o.put("color",Color.TRANSPARENT);refresh()}},LinearLayout.LayoutParams(-1,dp(30)))
-            for(v in listOf(0xFFFFDF78.toInt(),Color.WHITE,Color.BLACK,Color.RED,Color.BLUE,Color.GREEN,Color.MAGENTA))col.addView(View(this).apply{background=bg(v);setOnClickListener{o.put(k,v);refresh()}},LinearLayout.LayoutParams(-1,dp(26)))
+        val controls=LinearLayout(this).apply{orientation=1}
+        fun select(k:String){
+            controls.removeAllViews()
+            if(k=="color")controls.addView(object:View(this){override fun onDraw(c:Canvas){val p=Paint();for(i in 0..7)for(j in 0..1){p.color=if((i+j)%2==0)Color.WHITE else Color.LTGRAY;c.drawRect(i*width/8f,j*height/2f,(i+1)*width/8f,(j+1)*height/2f,p)}}}.apply{contentDescription="Fond transparent";setOnClickListener{o.put("color",Color.TRANSPARENT);refresh()}},LinearLayout.LayoutParams(-1,dp(28)))
+            addColorControls(controls,o.optInt(k,if(k=="color")0xFFFFDF78.toInt() else Color.BLACK)){v->o.put(k,v);refresh()}
         }
+        for((label,k) in listOf("Fond" to "color","Texte" to "textColor"))row.addView(Button(this).apply{text=label;setOnClickListener{select(k)}},LinearLayout.LayoutParams(0,-2,1f))
+        root.addView(controls)
+        select("color")
         root.addView(TextView(this).apply{text="Opacité du fond"})
         root.addView(SeekBar(this).apply{max=255;progress=o.optInt("bgAlpha",255);setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{override fun onProgressChanged(b:SeekBar?,p:Int,u:Boolean){o.put("bgAlpha",p);refresh()};override fun onStartTrackingTouch(b:SeekBar?){};override fun onStopTrackingTouch(b:SeekBar?){}})})
-        show("Couleurs",root)
+        show("Couleurs",ScrollView(this).apply{addView(root)})
     }
 
     private fun menu(title:String,vararg entries:Pair<String,()->Unit>){
@@ -1311,7 +1358,7 @@ class NotesService: Service(){
                     p.style=Paint.Style.FILL
                     p.color=if(kind=="note")o.optInt("color",0xFFFFDF78.toInt()) else Color.WHITE
                     if(kind=="note")p.alpha=p.alpha*o.optInt("bgAlpha",255)/255
-                    c.drawRect(0f,0f,w,h,p)
+                    if(!o.optBoolean("giftTransparent"))c.drawRect(0f,0f,w,h,p)
                     p.alpha=255
 
                     if(kind=="image"){
