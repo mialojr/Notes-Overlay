@@ -20,6 +20,25 @@ import java.io.File
 import java.util.UUID
 import kotlin.math.*
 
+private val GUIDE_TEXT = """Ajoute du texte, des dessins et des images par-dessus tes applications.
+
+COMMANDES RAPIDES
+⌃  Réduire le panneau.
+•  Appui simple : rouvrir le panneau.
+•  Appui long : afficher ou masquer les notes.
+
+DEUX MODES
+Focus notes : créer, modifier et déplacer les éléments.
+Focus écran : utiliser normalement ton téléphone.
+
+MODIFIER UN ÉLÉMENT
+⚙  Paramètres
+⟳  Rotation
+×  Suppression
+Poignées : redimensionnement
+
+Tu peux aussi dessiner directement sur l’écran ou capturer une partie de celui-ci pour la conserver en superposition."""
+
 class MainActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -30,12 +49,37 @@ class MainActivity : Activity() {
                 type="image/*"
                 addCategory(Intent.CATEGORY_OPENABLE)
             },2)
-        } else if(!Settings.canDrawOverlays(this)){
+        } else if(!getSharedPreferences("notes",0).getBoolean("welcome_seen",false)){
+            showWelcome()
+        } else requestOverlayOrLaunch()
+    }
+
+    private fun requestOverlayOrLaunch(){
+        if(!Settings.canDrawOverlays(this)){
             startActivityForResult(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")),1)
         } else launch()
     }
 
+    private fun showWelcome(){
+        val needsPermission=!Settings.canDrawOverlays(this)
+        val context=ContextThemeWrapper(this,android.R.style.Theme_Material)
+        val padding=(22*resources.displayMetrics.density).toInt()
+        val content=TextView(context).apply{
+            textSize=15f
+            setPadding(padding,padding/2,padding,padding)
+            text=GUIDE_TEXT + if(needsPermission) "\n\nAUTORISATION NÉCESSAIRE\nPour afficher tes notes par-dessus les autres applications, Notes Overlay a besoin de l’autorisation de superposition à l’écran. Active cette autorisation dans les paramètres Android qui vont s’ouvrir." else ""
+        }
+        AlertDialog.Builder(context)
+            .setTitle("Bienvenue dans Notes Overlay")
+            .setView(ScrollView(context).apply{addView(content)})
+            .setCancelable(false)
+            .setPositiveButton(if(needsPermission) "Autoriser et commencer" else "C’est parti !"){_,_->
+                requestOverlayOrLaunch()
+            }.show()
+    }
+
     private fun launch(){
+        getSharedPreferences("notes",0).edit().putBoolean("welcome_seen",true).apply()
         startService(Intent(this,NotesService::class.java))
         finish()
     }
@@ -186,7 +230,6 @@ class NotesService: Service(){
         }
         wm.addView(board,bp)
         createPanel()
-        if(!prefs.getBoolean("welcome_seen",false)) showGuide(true)
     }
 
     private fun showGuide(firstLaunch:Boolean=false){
@@ -195,24 +238,7 @@ class NotesService: Service(){
         val content=TextView(context).apply{
             textSize=15f
             setPadding(dp(22),dp(12),dp(22),dp(16))
-            text="""Ajoute du texte, des dessins et des images par-dessus tes applications.
-
-COMMANDES RAPIDES
-⌃  Réduire le panneau.
-•  Appui simple : rouvrir le panneau.
-•  Appui long : afficher ou masquer les notes.
-
-DEUX MODES
-Focus notes : créer, modifier et déplacer les éléments.
-Focus écran : utiliser normalement ton téléphone.
-
-MODIFIER UN ÉLÉMENT
-⚙  Paramètres
-⟳  Rotation
-×  Suppression
-Poignées : redimensionnement
-
-Tu peux aussi dessiner directement sur l’écran ou capturer une partie de celui-ci pour la conserver en superposition."""
+            text=GUIDE_TEXT
         }
         val scroll=ScrollView(context).apply{addView(content)}
         dialog=AlertDialog.Builder(context)
