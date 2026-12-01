@@ -348,6 +348,7 @@ class NotesService: Service(){
                 "underline"->android.text.style.UnderlineSpan()
                 "strike"->android.text.style.StrikethroughSpan()
                 "color"->android.text.style.ForegroundColorSpan(r.optInt("v",Color.BLACK))
+                "size"->android.text.style.AbsoluteSizeSpan(r.optInt("v",13).coerceIn(1,200),true)
                 else->continue
             }
             t.setSpan(span,start,end,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -357,7 +358,7 @@ class NotesService: Service(){
 
     private fun editRich(o:JSONObject,done:()->Unit={}){
         val root=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(8),dp(12),dp(8))}
-        val e=EditText(this).apply{setTextColor(o.optInt("textColor",Color.BLACK));setText(rich(o));setBackgroundColor(0xFFDDDDDD.toInt());minLines=3}
+        val e=EditText(this).apply{setTextColor(o.optInt("textColor",Color.BLACK));setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,13f);setText(rich(o));setBackgroundColor(0xFFDDDDDD.toInt());minLines=3}
         val bar=LinearLayout(this)
         root.addView(bar)
         fun applyStyle(k:String,v:Int=0){
@@ -369,6 +370,7 @@ class NotesService: Service(){
                 "italic"->x is android.text.style.StyleSpan && x.style==Typeface.ITALIC
                 "underline"->x is android.text.style.UnderlineSpan
                 "strike"->x is android.text.style.StrikethroughSpan
+                "size"->x is android.text.style.AbsoluteSizeSpan
                 else->x is android.text.style.ForegroundColorSpan
             }
             fun make():Any=when(k){
@@ -376,6 +378,7 @@ class NotesService: Service(){
                 "italic"->android.text.style.StyleSpan(Typeface.ITALIC)
                 "underline"->android.text.style.UnderlineSpan()
                 "strike"->android.text.style.StrikethroughSpan()
+                "size"->android.text.style.AbsoluteSizeSpan(v,true)
                 else->android.text.style.ForegroundColorSpan(v)
             }
             val old=t.getSpans(a,b,Any::class.java).filter{matches(it)}
@@ -383,12 +386,12 @@ class NotesService: Service(){
             for(x in old){
                 val l=t.getSpanStart(x);val r=t.getSpanEnd(x)
                 val flags=t.getSpanFlags(x)
-                fun copy():Any=if(x is android.text.style.ForegroundColorSpan)android.text.style.ForegroundColorSpan(x.foregroundColor) else make()
+                fun copy():Any=if(x is android.text.style.ForegroundColorSpan)android.text.style.ForegroundColorSpan(x.foregroundColor) else if(x is android.text.style.AbsoluteSizeSpan)android.text.style.AbsoluteSizeSpan(x.size,x.dip) else make()
                 t.removeSpan(x)
                 if(l<a)t.setSpan(copy(),l,a,flags)
                 if(r>b)t.setSpan(copy(),b,r,flags)
             }
-            if(k=="color"||!covered)t.setSpan(make(),a,b,if(a==b)android.text.Spanned.SPAN_INCLUSIVE_INCLUSIVE else android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if(k=="color"||k=="size"||!covered)t.setSpan(make(),a,b,if(a==b)android.text.Spanned.SPAN_INCLUSIVE_INCLUSIVE else android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         for((label,k) in listOf("B" to "bold","I" to "italic","U" to "underline","S" to "strike")){
             bar.addView(Button(this).apply{text=label;setOnClickListener{applyStyle(k)}},LinearLayout.LayoutParams(0,dp(44),1f))
@@ -408,6 +411,23 @@ class NotesService: Service(){
             controls.visibility=if(controls.visibility==View.VISIBLE)View.GONE else View.VISIBLE
         }
         root.addView(controls)
+        val sizeRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+        val sizeValue=EditText(this).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER;setText("13");setSingleLine(true)}
+        val sizeSlider=SeekBar(this).apply{max=199;progress=12}
+        var sizeA=0;var sizeB=0
+        fun rememberSizeSelection(){sizeA=e.selectionStart.coerceAtLeast(0);sizeB=e.selectionEnd.coerceAtLeast(0)}
+        fun changeSize(n:Int){e.setSelection(sizeA.coerceIn(0,e.length()),sizeB.coerceIn(0,e.length()));applyStyle("size",n.coerceIn(1,200))}
+        sizeValue.setOnFocusChangeListener{_,focused->if(focused)rememberSizeSelection()}
+        sizeSlider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+            override fun onStartTrackingTouch(b:SeekBar){rememberSizeSelection()}
+            override fun onStopTrackingTouch(b:SeekBar){}
+            override fun onProgressChanged(b:SeekBar,p:Int,fromUser:Boolean){if(fromUser){sizeValue.setText((p+1).toString());changeSize(p+1)}}
+        })
+        sizeRow.addView(TextView(this).apply{text="Taille du texte"})
+        sizeRow.addView(sizeSlider,LinearLayout.LayoutParams(0,-2,1f))
+        sizeRow.addView(sizeValue,LinearLayout.LayoutParams(dp(58),-2))
+        sizeRow.addView(Button(this).apply{text="OK";setOnClickListener{if(!sizeValue.hasFocus())rememberSizeSelection();val n=(sizeValue.text.toString().toIntOrNull()?:13).coerceIn(1,200);sizeSlider.progress=n-1;changeSize(n)}})
+        root.addView(sizeRow)
         root.addView(e)
         show("Texte et mise en forme",ScrollView(this).apply{addView(root)},ok={
             checkpoint()
@@ -418,9 +438,10 @@ class NotesService: Service(){
                     is android.text.style.UnderlineSpan->"underline"
                     is android.text.style.StrikethroughSpan->"strike"
                     is android.text.style.ForegroundColorSpan->"color"
+                    is android.text.style.AbsoluteSizeSpan->"size"
                     else->continue
                 }
-                a.put(JSONObject().put("s",t.getSpanStart(x)).put("e",t.getSpanEnd(x)).put("k",k).put("v",if(x is android.text.style.ForegroundColorSpan)x.foregroundColor else 0))
+                a.put(JSONObject().put("s",t.getSpanStart(x)).put("e",t.getSpanEnd(x)).put("k",k).put("v",if(x is android.text.style.ForegroundColorSpan)x.foregroundColor else if(x is android.text.style.AbsoluteSizeSpan)x.size else 0))
             }
             o.put("text",t.toString()).put("styles",a);done();refresh()
         })
