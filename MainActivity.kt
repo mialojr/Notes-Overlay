@@ -287,13 +287,13 @@ class NotesService: Service(){
         panel.addView(body)
 
         var collapsed=false
-        val dotParams=WindowManager.LayoutParams(dp(24),dp(24),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply{
+        val dotParams=WindowManager.LayoutParams(dp(18),dp(18),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply{
             gravity=Gravity.TOP or Gravity.LEFT
             if(Build.VERSION.SDK_INT>=30)setFitInsetsTypes(0)
         }
         val dot=object:View(this){
             private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=0xAAFFFFFF.toInt()}
-            override fun onDraw(canvas:Canvas){canvas.drawCircle(width/2f,height/2f,dp(3).toFloat(),paint)}
+            override fun onDraw(canvas:Canvas){canvas.drawCircle(width/2f,height/2f,dp(2).toFloat(),paint)}
         }.apply{
             contentDescription="Déplier ou masquer les notes"
             isClickable=true
@@ -330,7 +330,7 @@ class NotesService: Service(){
         fun cameraPosition():Point{
             val size=screenSize()
             var x=size.x/2+dp(16)
-            var y=dp(2)
+            var y=0
 
             if(Build.VERSION.SDK_INT>=28){
                 val cutout=panel.rootWindowInsets?.displayCutout
@@ -406,6 +406,10 @@ class NotesService: Service(){
             eye.background=null
             mini.alpha=if(collapsed).85f else 1f
             mini.text=if(collapsed)"⌄" else "⌃"
+            mini.includeFontPadding=!collapsed
+            eye.includeFontPadding=false
+            mini.translationY=if(collapsed)-dp(2).toFloat() else 0f
+            eye.translationY=if(collapsed)dp(1).toFloat() else 0f
             mini.contentDescription=if(collapsed)"Déplier le panneau" else "Réduire le panneau"
 
             mini.layoutParams=LinearLayout.LayoutParams(
@@ -421,9 +425,17 @@ class NotesService: Service(){
             wm.updateViewLayout(panel,pp)
             if(collapsed){
                 val top=if(Build.VERSION.SDK_INT>=30)wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top else resources.getIdentifier("status_bar_height","dimen","android").let{if(it>0)resources.getDimensionPixelSize(it) else dp(32)}
-                dotParams.x=prefs.getInt("dot_x",pp.x).coerceIn(0,(screenSize().x-dp(24)).coerceAtLeast(0))
-                dotParams.y=prefs.getInt("dot_y",top+dp(2)).coerceIn(top,(screenSize().y-dp(24)).coerceAtLeast(top))
+                dotParams.x=prefs.getInt("dot_x_v2",pp.x).coerceIn(0,(screenSize().x-dotParams.width).coerceAtLeast(0))
+                dotParams.y=prefs.getInt("dot_y_v2",top).coerceIn(top,(screenSize().y-dotParams.height).coerceAtLeast(top))
                 if(!dot.isAttachedToWindow)wm.addView(dot,dotParams)
+                panel.post{
+                    if(collapsed && dot.isAttachedToWindow && !prefs.contains("dot_x_v2")){
+                        val loc=IntArray(2)
+                        mini.getLocationOnScreen(loc)
+                        dotParams.x=(loc[0]+mini.width/2-dotParams.width/2).coerceIn(0,(screenSize().x-dotParams.width).coerceAtLeast(0))
+                        wm.updateViewLayout(dot,dotParams)
+                    }
+                }
             }else if(dot.isAttachedToWindow)wm.removeViewImmediate(dot)
 
             panel.post{
@@ -503,14 +515,14 @@ class NotesService: Service(){
                     if(dragging){
                         val size=screenSize()
                         val top=if(Build.VERSION.SDK_INT>=30)wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top else dp(32)
-                        dotParams.x=(dotX+(e.rawX-startX).toInt()).coerceIn(0,(size.x-dp(24)).coerceAtLeast(0))
-                        dotParams.y=(dotY+(e.rawY-startY).toInt()).coerceIn(top,(size.y-dp(24)).coerceAtLeast(top))
+                        dotParams.x=(dotX+(e.rawX-startX).toInt()).coerceIn(0,(size.x-dotParams.width).coerceAtLeast(0))
+                        dotParams.y=(dotY+(e.rawY-startY).toInt()).coerceIn(top,(size.y-dotParams.height).coerceAtLeast(top))
                         wm.updateViewLayout(dot,dotParams)
                     }
                 }
                 MotionEvent.ACTION_UP->{
                     handler.removeCallbacks(hold)
-                    if(dragging)prefs.edit().putInt("dot_x",dotParams.x).putInt("dot_y",dotParams.y).apply()
+                    if(dragging)prefs.edit().putInt("dot_x_v2",dotParams.x).putInt("dot_y_v2",dotParams.y).apply()
                     else if(!held)v.performClick()
                 }
                 MotionEvent.ACTION_CANCEL->handler.removeCallbacks(hold)
