@@ -244,6 +244,37 @@ class NotesService: Service(){
         }
         wm.addView(board,bp)
         createPanel()
+        board.post { addWelcomeGift() }
+    }
+
+    private fun addWelcomeGift(){
+        if(prefs.getBoolean("personal_gift_shown",false))return
+        if(board.width<=0 || board.height<=0)return
+        val size=dp(64).coerceAtLeast(1)
+        val gap=dp(12)
+        val width=2*size+gap
+        val left=(board.width-width)/2f
+        val top=(board.height-size)/2f
+        try{
+            val b=Bitmap.createBitmap(width,size,Bitmap.Config.ARGB_8888)
+            val c=Canvas(b)
+            val p=Paint(Paint.ANTI_ALIAS_FLAG).apply{
+                textSize=size*0.78f
+                textAlign=Paint.Align.CENTER
+                color=Color.BLACK
+            }
+            val baseline=size/2f-(p.ascent()+p.descent())/2f
+            c.drawText("🍀",size/2f,baseline,p)
+            c.drawText("🖤",size+gap+size/2f,baseline,p)
+            val name="welcome_gift.png"
+            File(filesDir,name).outputStream().use{b.compress(Bitmap.CompressFormat.PNG,100,it)}
+            images[name]=b
+            items.add(obj("image",left,top,width.toFloat(),size.toFloat())
+                .put("file",name).put("frame","none").put("text","").put("giftTransparent",true))
+            prefs.edit().putBoolean("personal_gift_shown",true).apply()
+            selected=-1
+            refresh()
+        }catch(e:Exception){android.util.Log.e("NotesOverlay","Welcome gift",e)}
     }
 
     private fun showGuide(firstLaunch:Boolean=false){
@@ -1215,7 +1246,7 @@ class NotesService: Service(){
 
                     p.style=Paint.Style.FILL
                     p.color=if(kind=="note")o.optInt("color",0xFFFFDF78.toInt()) else Color.WHITE
-                    c.drawRect(0f,0f,w,h,p)
+                    if(!o.optBoolean("giftTransparent"))c.drawRect(0f,0f,w,h,p)
 
                     if(kind=="image"){
                         val frame=o.optString("frame")
