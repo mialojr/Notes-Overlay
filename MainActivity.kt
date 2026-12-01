@@ -84,6 +84,7 @@ class NotesService: Service(){
     private var hiddenBoard=false
     private var capturing=false
     private lateinit var eye:Button
+    private var touchDot:View?=null
     private var session=""
     private var dialog:AlertDialog?=null
 
@@ -219,7 +220,10 @@ class NotesService: Service(){
         bp.flags=if(pass)bp.flags or 16 else bp.flags and 16.inv()
         bp.alpha=if(pass).79f else 1f
         wm.updateViewLayout(board,bp)
-        if(::eye.isInitialized)eye.text=if(hiddenBoard)"⊘" else "◉"
+        if(::eye.isInitialized){
+            eye.text=if(hiddenBoard)"⊘" else "◉"
+            eye.invalidate()
+        }
         refresh()
     }
 
@@ -283,6 +287,19 @@ class NotesService: Service(){
         panel.addView(body)
 
         var collapsed=false
+        val dotParams=WindowManager.LayoutParams(dp(24),dp(24),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply{
+            gravity=Gravity.TOP or Gravity.LEFT
+            if(Build.VERSION.SDK_INT>=30)setFitInsetsTypes(0)
+        }
+        val dot=object:View(this){
+            private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=0xAAFFFFFF.toInt()}
+            override fun onDraw(canvas:Canvas){canvas.drawCircle(width/2f,height/2f,dp(3).toFloat(),paint)}
+        }.apply{
+            contentDescription="Déplier ou masquer les notes"
+            isClickable=true
+            isHapticFeedbackEnabled=false
+        }
+        touchDot=dot
         var expandedX=prefs.getInt("x",resources.displayMetrics.widthPixels-dp(112))
         var expandedY=prefs.getInt("y",dp(50))
 
@@ -334,7 +351,8 @@ class NotesService: Service(){
             pp.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
 
             if(collapsed){
-                pp.flags=pp.flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                pp.flags=pp.flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                pp.alpha=.79f
 
                 if(Build.VERSION.SDK_INT>=28){
                     pp.layoutInDisplayCutoutMode=
@@ -345,6 +363,7 @@ class NotesService: Service(){
                     pp.setFitInsetsTypes(0)
                 }
             }else{
+                pp.alpha=1f
                 if(Build.VERSION.SDK_INT>=28){
                     pp.layoutInDisplayCutoutMode=
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
@@ -362,8 +381,8 @@ class NotesService: Service(){
                 expandedY=pp.y
                 val camera=cameraPosition()
                 collapsed=true
-                pp.x=prefs.getInt("mini_x",camera.x)
-                pp.y=prefs.getInt("mini_y",camera.y)
+                pp.x=camera.x
+                pp.y=camera.y
             }else{
                 collapsed=false
                 pp.x=expandedX
@@ -383,7 +402,9 @@ class NotesService: Service(){
             panel.setPadding(padding,padding,padding,padding)
             panel.background=bg(if(collapsed)Color.TRANSPARENT else panelColor)
 
-            mini.alpha=if(collapsed).65f else 1f
+            mini.background=if(collapsed)null else bg(buttonColor)
+            eye.background=null
+            mini.alpha=if(collapsed).85f else 1f
             mini.text=if(collapsed)"⌄" else "⌃"
             mini.contentDescription=if(collapsed)"Déplier le panneau" else "Réduire le panneau"
 
@@ -398,6 +419,12 @@ class NotesService: Service(){
 
             updateWindowMode()
             wm.updateViewLayout(panel,pp)
+            if(collapsed){
+                val top=if(Build.VERSION.SDK_INT>=30)wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top else resources.getIdentifier("status_bar_height","dimen","android").let{if(it>0)resources.getDimensionPixelSize(it) else dp(32)}
+                dotParams.x=prefs.getInt("dot_x",pp.x).coerceIn(0,(screenSize().x-dp(24)).coerceAtLeast(0))
+                dotParams.y=prefs.getInt("dot_y",top+dp(2)).coerceIn(top,(screenSize().y-dp(24)).coerceAtLeast(top))
+                if(!dot.isAttachedToWindow)wm.addView(dot,dotParams)
+            }else if(dot.isAttachedToWindow)wm.removeViewImmediate(dot)
 
             panel.post{
                 clamp()
@@ -448,8 +475,52 @@ class NotesService: Service(){
         }
 
         drag(head,false)
-        drag(mini,true)
-        drag(eye,true)
+        val handler=Handler(Looper.getMainLooper())
+        var startX=0f
+        var startY=0f
+        var dotX=0
+        var dotY=0
+        var dragging=false
+        var held=false
+        val hold=Runnable{
+            held=true
+            hiddenBoard=!hiddenBoard
+            applyFocus()
+        }
+        dot.setOnClickListener{mini.performClick()}
+        dot.setOnTouchListener{v,e->
+            when(e.actionMasked){
+                MotionEvent.ACTION_DOWN->{
+                    startX=e.rawX;startY=e.rawY
+                    dotX=dotParams.x;dotY=dotParams.y
+                    dragging=false;held=false
+                    handler.postDelayed(hold,500L)
+                }
+                MotionEvent.ACTION_MOVE->{
+                    if(!held && hypot(e.rawX-startX,e.rawY-startY)>dp(8)){
+                        dragging=true;handler.removeCallbacks(hold)
+                    }
+                    if(dragging){
+                        val size=screenSize()
+                        val top=if(Build.VERSION.SDK_INT>=30)wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top else dp(32)
+                        dotParams.x=(dotX+(e.rawX-startX).toInt()).coerceIn(0,(size.x-dp(24)).coerceAtLeast(0))
+                        dotParams.y=(dotY+(e.rawY-startY).toInt()).coerceIn(top,(size.y-dp(24)).coerceAtLeast(top))
+                        wm.updateViewLayout(dot,dotParams)
+                    }
+                }
+                MotionEvent.ACTION_UP->{
+                    handler.removeCallbacks(hold)
+                    if(dragging)prefs.edit().putInt("dot_x",dotParams.x).putInt("dot_y",dotParams.y).apply()
+                    else if(!held)v.performClick()
+                }
+                MotionEvent.ACTION_CANCEL->handler.removeCallbacks(hold)
+            }
+            true
+        }
+        dot.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener{
+            override fun onViewAttachedToWindow(v:View){}
+            override fun onViewDetachedFromWindow(v:View){handler.removeCallbacks(hold)}
+        })
 
         fun button(s:String,a:(Button)->Unit){
             val b=Button(this).apply{
@@ -1265,6 +1336,7 @@ class NotesService: Service(){
 
     override fun onDestroy(){
         dialog?.dismiss()
+        touchDot?.let{if(it.isAttachedToWindow)runCatching{wm.removeViewImmediate(it)}}
         if(::panel.isInitialized)runCatching{wm.removeViewImmediate(panel)}
         if(::board.isInitialized)runCatching{wm.removeViewImmediate(board)}
         super.onDestroy()
