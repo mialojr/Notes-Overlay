@@ -244,37 +244,6 @@ class NotesService: Service(){
         }
         wm.addView(board,bp)
         createPanel()
-        board.post { addWelcomeGift() }
-    }
-
-    private fun addWelcomeGift(){
-        if(prefs.getBoolean("personal_gift_shown",false))return
-        if(board.width<=0 || board.height<=0)return
-        val size=dp(64).coerceAtLeast(1)
-        val gap=dp(12)
-        val width=2*size+gap
-        val left=(board.width-width)/2f
-        val top=(board.height-size)/2f
-        try{
-            val b=Bitmap.createBitmap(width,size,Bitmap.Config.ARGB_8888)
-            val c=Canvas(b)
-            val p=Paint(Paint.ANTI_ALIAS_FLAG).apply{
-                textSize=size*0.78f
-                textAlign=Paint.Align.CENTER
-                color=Color.BLACK
-            }
-            val baseline=size/2f-(p.ascent()+p.descent())/2f
-            c.drawText("🍀",size/2f,baseline,p)
-            c.drawText("🖤",size+gap+size/2f,baseline,p)
-            val name="welcome_gift.png"
-            File(filesDir,name).outputStream().use{b.compress(Bitmap.CompressFormat.PNG,100,it)}
-            images[name]=b
-            items.add(obj("image",left,top,width.toFloat(),size.toFloat())
-                .put("file",name).put("frame","none").put("text","").put("giftTransparent",true))
-            prefs.edit().putBoolean("personal_gift_shown",true).apply()
-            selected=-1
-            refresh()
-        }catch(e:Exception){android.util.Log.e("NotesOverlay","Welcome gift",e)}
     }
 
     private fun showGuide(firstLaunch:Boolean=false){
@@ -332,6 +301,100 @@ class NotesService: Service(){
     private fun text(title:String,initial:String,done:(String)->Unit){
         val e=EditText(ContextThemeWrapper(this,android.R.style.Theme_Material)).apply{setText(initial)}
         show(title,e,ok={done(e.text.toString())})
+    }
+
+    private fun rich(o:JSONObject):android.text.SpannableStringBuilder {
+        val t=android.text.SpannableStringBuilder(o.optString("text"))
+        val a=o.optJSONArray("styles")?:JSONArray()
+        for(i in 0 until a.length()){
+            val r=a.optJSONObject(i)?:continue
+            val start=r.optInt("s").coerceIn(0,t.length)
+            val end=r.optInt("e").coerceIn(start,t.length)
+            if(start==end)continue
+            val span:Any=when(r.optString("k")){
+                "bold"->android.text.style.StyleSpan(Typeface.BOLD)
+                "italic"->android.text.style.StyleSpan(Typeface.ITALIC)
+                "underline"->android.text.style.UnderlineSpan()
+                "strike"->android.text.style.StrikethroughSpan()
+                "color"->android.text.style.ForegroundColorSpan(r.optInt("v",Color.BLACK))
+                else->continue
+            }
+            t.setSpan(span,start,end,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return t
+    }
+
+    private fun editRich(o:JSONObject,done:()->Unit={}){
+        val root=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(8),dp(12),dp(8))}
+        val e=EditText(this).apply{setTextColor(o.optInt("textColor",Color.BLACK));setText(rich(o));setBackgroundColor(0xFFDDDDDD.toInt());minLines=3}
+        val bar=LinearLayout(this)
+        root.addView(bar)
+        fun applyStyle(k:String,v:Int=0){
+            val t=e.text
+            val a=min(e.selectionStart,e.selectionEnd).coerceIn(0,t.length)
+            val b=max(e.selectionStart,e.selectionEnd).coerceIn(a,t.length)
+            fun matches(x:Any)=when(k){
+                "bold"->x is android.text.style.StyleSpan && x.style==Typeface.BOLD
+                "italic"->x is android.text.style.StyleSpan && x.style==Typeface.ITALIC
+                "underline"->x is android.text.style.UnderlineSpan
+                "strike"->x is android.text.style.StrikethroughSpan
+                else->x is android.text.style.ForegroundColorSpan
+            }
+            fun make():Any=when(k){
+                "bold"->android.text.style.StyleSpan(Typeface.BOLD)
+                "italic"->android.text.style.StyleSpan(Typeface.ITALIC)
+                "underline"->android.text.style.UnderlineSpan()
+                "strike"->android.text.style.StrikethroughSpan()
+                else->android.text.style.ForegroundColorSpan(v)
+            }
+            val old=t.getSpans(a,b,Any::class.java).filter{matches(it)}
+            val covered=old.any{t.getSpanStart(it)<=a && t.getSpanEnd(it)>=b}
+            for(x in old){
+                val l=t.getSpanStart(x);val r=t.getSpanEnd(x)
+                val flags=t.getSpanFlags(x)
+                fun copy():Any=if(x is android.text.style.ForegroundColorSpan)android.text.style.ForegroundColorSpan(x.foregroundColor) else make()
+                t.removeSpan(x)
+                if(l<a)t.setSpan(copy(),l,a,flags)
+                if(r>b)t.setSpan(copy(),b,r,flags)
+            }
+            if(k=="color"||!covered)t.setSpan(make(),a,b,if(a==b)android.text.Spanned.SPAN_INCLUSIVE_INCLUSIVE else android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        for((label,k) in listOf("B" to "bold","I" to "italic","U" to "underline","S" to "strike")){
+            bar.addView(Button(this).apply{text=label;setOnClickListener{applyStyle(k)}},LinearLayout.LayoutParams(0,dp(44),1f))
+        }
+        val palette=LinearLayout(this);root.addView(palette)
+        for(col in listOf(Color.BLACK,Color.WHITE,Color.RED,Color.BLUE,Color.GREEN,Color.YELLOW,Color.MAGENTA))palette.addView(View(this).apply{background=bg(col);setOnClickListener{applyStyle("color",col)}},LinearLayout.LayoutParams(0,dp(30),1f))
+        root.addView(e)
+        show("Texte et mise en forme",root,ok={
+            checkpoint()
+            val t=e.text;val a=JSONArray()
+            for(x in t.getSpans(0,t.length,Any::class.java)){
+                val k=when(x){
+                    is android.text.style.StyleSpan->if(x.style==Typeface.BOLD)"bold" else if(x.style==Typeface.ITALIC)"italic" else continue
+                    is android.text.style.UnderlineSpan->"underline"
+                    is android.text.style.StrikethroughSpan->"strike"
+                    is android.text.style.ForegroundColorSpan->"color"
+                    else->continue
+                }
+                a.put(JSONObject().put("s",t.getSpanStart(x)).put("e",t.getSpanEnd(x)).put("k",k).put("v",if(x is android.text.style.ForegroundColorSpan)x.foregroundColor else 0))
+            }
+            o.put("text",t.toString()).put("styles",a);done();refresh()
+        })
+    }
+
+    private fun noteColors(o:JSONObject){
+        checkpoint()
+        val root=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(8),dp(12),dp(8))}
+        val row=LinearLayout(this);root.addView(row)
+        for(k in listOf("color","textColor")){
+            val col=LinearLayout(this).apply{orientation=1};row.addView(col,LinearLayout.LayoutParams(0,-2,1f))
+            col.addView(TextView(this).apply{text=if(k=="color")"Fond" else "Texte"})
+            if(k=="color")col.addView(object:View(this){override fun onDraw(c:Canvas){val p=Paint();for(i in 0..3)for(j in 0..3){p.color=if((i+j)%2==0)Color.WHITE else Color.LTGRAY;c.drawRect(i*width/4f,j*height/4f,(i+1)*width/4f,(j+1)*height/4f,p)}}}.apply{setOnClickListener{o.put("color",Color.TRANSPARENT);refresh()}},LinearLayout.LayoutParams(-1,dp(30)))
+            for(v in listOf(0xFFFFDF78.toInt(),Color.WHITE,Color.BLACK,Color.RED,Color.BLUE,Color.GREEN,Color.MAGENTA))col.addView(View(this).apply{background=bg(v);setOnClickListener{o.put(k,v);refresh()}},LinearLayout.LayoutParams(-1,dp(26)))
+        }
+        root.addView(TextView(this).apply{text="Opacité du fond"})
+        root.addView(SeekBar(this).apply{max=255;progress=o.optInt("bgAlpha",255);setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{override fun onProgressChanged(b:SeekBar?,p:Int,u:Boolean){o.put("bgAlpha",p);refresh()};override fun onStartTrackingTouch(b:SeekBar?){};override fun onStopTrackingTouch(b:SeekBar?){}})})
+        show("Couleurs",root)
     }
 
     private fun menu(title:String,vararg entries:Pair<String,()->Unit>){
@@ -987,14 +1050,15 @@ class NotesService: Service(){
 
         menu("Élément sélectionné",
             "Texte / légende" to {
-                text("Texte",o.optString("text")){change("text",it)}
+                editRich(o)
             },
             "Couleur" to {
+                if(o.optString("kind")=="note")noteColors(o) else {
                 checkpoint()
                 colorPicker(o.optInt("color",Color.YELLOW)){
                     o.put("color",it)
                     refresh()
-                }
+                }}
             },
             "Opacité" to {
                 checkpoint()
@@ -1246,7 +1310,9 @@ class NotesService: Service(){
 
                     p.style=Paint.Style.FILL
                     p.color=if(kind=="note")o.optInt("color",0xFFFFDF78.toInt()) else Color.WHITE
-                    if(!o.optBoolean("giftTransparent"))c.drawRect(0f,0f,w,h,p)
+                    if(kind=="note")p.alpha=p.alpha*o.optInt("bgAlpha",255)/255
+                    c.drawRect(0f,0f,w,h,p)
+                    p.alpha=255
 
                     if(kind=="image"){
                         val frame=o.optString("frame")
@@ -1258,15 +1324,13 @@ class NotesService: Service(){
                         }
                     }
 
-                    p.color=Color.BLACK
-                    p.textSize=dp(13).toFloat()
-
-                    val label=o.optString("text")
-                    val y=if(kind=="image")h-dp(10) else dp(20).toFloat()
-
-                    label.split("\n").forEachIndexed{j,s->
-                        c.drawText(s,dp(6).toFloat(),y+j*dp(17),p)
-                    }
+                    val tp=android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply{color=o.optInt("textColor",Color.BLACK);textSize=dp(13).toFloat()}
+                    val label=rich(o)
+                    val layout=android.text.StaticLayout.Builder.obtain(label,0,label.length,tp,(w-dp(12)).toInt().coerceAtLeast(1)).setIncludePad(false).build()
+                    c.save()
+                    c.translate(dp(6).toFloat(),if(kind=="image")h-dp(20) else dp(6).toFloat())
+                    layout.draw(c)
+                    c.restore()
 
                     val a=o.optJSONArray("marks")?:JSONArray()
                     for(j in 0 until a.length())stroke(c,a.getJSONObject(j),w,h)
@@ -1466,11 +1530,7 @@ class NotesService: Service(){
                         if(a.optString("kind")=="note"||
                             (a.optString("kind")=="image"&&a.optString("frame")=="polaroid"&&q[1]>a.f("h")-dp(30))){
 
-                            text("Texte",a.optString("text")){
-                                checkpoint()
-                                a.put("text",it)
-                                refresh()
-                            }
+                            editRich(a)
                         }
                     }
 
