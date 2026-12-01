@@ -436,11 +436,11 @@ class NotesService: Service(){
             wm.updateViewLayout(panel,pp)
             if(collapsed){
                 val top=if(Build.VERSION.SDK_INT>=30)wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top else resources.getIdentifier("status_bar_height","dimen","android").let{if(it>0)resources.getDimensionPixelSize(it) else dp(32)}
-                dotParams.x=prefs.getInt("dot_x_v3",pp.x).coerceIn(0,(screenSize().x-dotParams.width).coerceAtLeast(0))
-                dotParams.y=prefs.getInt("dot_y_v3",top).coerceIn(top,(screenSize().y-dotParams.height).coerceAtLeast(top))
+                dotParams.x=(pp.x+dp(25)-dotParams.width/2).coerceIn(0,(screenSize().x-dotParams.width).coerceAtLeast(0))
+                dotParams.y=top.coerceIn(top,(screenSize().y-dotParams.height).coerceAtLeast(top))
                 if(!dot.isAttachedToWindow)wm.addView(dot,dotParams)
                 panel.post{
-                    if(collapsed && dot.isAttachedToWindow && !prefs.contains("dot_x_v3")){
+                    if(collapsed && dot.isAttachedToWindow){
                         val loc=IntArray(2)
                         mini.getLocationOnScreen(loc)
                         dotParams.x=(loc[0]+mini.width+dp(1)-dotParams.width/2).coerceIn(0,(screenSize().x-dotParams.width).coerceAtLeast(0))
@@ -501,9 +501,7 @@ class NotesService: Service(){
         val handler=Handler(Looper.getMainLooper())
         var startX=0f
         var startY=0f
-        var dotX=0
-        var dotY=0
-        var dragging=false
+        var cancelled=false
         var held=false
         val hold=Runnable{
             held=true
@@ -515,28 +513,20 @@ class NotesService: Service(){
             when(e.actionMasked){
                 MotionEvent.ACTION_DOWN->{
                     startX=e.rawX;startY=e.rawY
-                    dotX=dotParams.x;dotY=dotParams.y
-                    dragging=false;held=false
+                    cancelled=false;held=false
                     previewEye()
                     handler.postDelayed(hold,500L)
                 }
                 MotionEvent.ACTION_MOVE->{
                     if(!held && hypot(e.rawX-startX,e.rawY-startY)>dp(8)){
-                        dragging=true;handler.removeCallbacks(hold);resetEye()
+                        cancelled=true;handler.removeCallbacks(hold);resetEye()
                     }
-                    if(dragging){
-                        val size=screenSize()
-                        val top=if(Build.VERSION.SDK_INT>=30)wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top else dp(32)
-                        dotParams.x=(dotX+(e.rawX-startX).toInt()).coerceIn(0,(size.x-dotParams.width).coerceAtLeast(0))
-                        dotParams.y=(dotY+(e.rawY-startY).toInt()).coerceIn(top,(size.y-dotParams.height).coerceAtLeast(top))
-                        wm.updateViewLayout(dot,dotParams)
-                    }
+
                 }
                 MotionEvent.ACTION_UP->{
                     handler.removeCallbacks(hold)
                     resetEye()
-                    if(dragging)prefs.edit().putInt("dot_x_v3",dotParams.x).putInt("dot_y_v3",dotParams.y).apply()
-                    else if(!held)v.performClick()
+                    if(!cancelled && !held)v.performClick()
                 }
                 MotionEvent.ACTION_CANCEL->{handler.removeCallbacks(hold);resetEye()}
             }
@@ -641,7 +631,9 @@ class NotesService: Service(){
         }
 
         val history=LinearLayout(this).apply{orientation=0}
-        body.addView(history,LinearLayout.LayoutParams(dp(104),dp(34)))
+        body.addView(history,LinearLayout.LayoutParams(dp(104),dp(34)).apply{
+            topMargin=dp(3)
+        })
 
         for(back in listOf(true,false)){
             history.addView(Button(this).apply{
@@ -664,7 +656,9 @@ class NotesService: Service(){
                         restore(from.removeAt(from.lastIndex))
                     }
                 }
-            },LinearLayout.LayoutParams(0,-1,1f))
+            },LinearLayout.LayoutParams(0,-1,1f).apply{
+                if(back)rightMargin=dp(3)
+            })
         }
 
         button("Calques"){
