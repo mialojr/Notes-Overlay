@@ -271,7 +271,22 @@ class NotesService: Service(){
             background=bg(buttonColor)
         }
 
-        val mini=compactButton("⌃")
+        val mini=object:Button(this){
+            var drawChevron=false
+            private val chevronPaint=Paint(Paint.ANTI_ALIAS_FLAG).apply{
+                color=Color.WHITE;style=Paint.Style.STROKE;strokeWidth=dp(2).toFloat();strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND
+            }
+            override fun onDraw(canvas:Canvas){
+                if(!drawChevron){super.onDraw(canvas);return}
+                val x=width/2f;val y=height/2f
+                val path=Path().apply{moveTo(x-dp(3),y-dp(2));lineTo(x,y+dp(2));lineTo(x+dp(3),y-dp(2))}
+                canvas.drawPath(path,chevronPaint)
+            }
+        }.apply{
+            text="⌃";isAllCaps=false;textSize=18f;gravity=Gravity.CENTER
+            minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0
+            setPadding(0,0,0,0);setTextColor(-1);background=bg(buttonColor)
+        }
         mini.contentDescription="Réduire le panneau"
 
         val miniRow=LinearLayout(this).apply{
@@ -341,7 +356,8 @@ class NotesService: Service(){
         fun cameraPosition():Point{
             val size=screenSize()
             var x=size.x/2+dp(16)
-            var y=0
+            val statusHeight=if(Build.VERSION.SDK_INT>=30)wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top else resources.getIdentifier("status_bar_height","dimen","android").let{if(it>0)resources.getDimensionPixelSize(it) else dp(32)}
+            val y=((statusHeight-dp(24))/2).coerceAtLeast(0)
 
             if(Build.VERSION.SDK_INT>=28){
                 val cutout=panel.rootWindowInsets?.displayCutout
@@ -351,7 +367,6 @@ class NotesService: Service(){
 
                 if(camera!=null){
                     x=camera.right+dp(5)
-                    y=(camera.centerY()-dp(12)).coerceAtLeast(0)
                 }
             }
 
@@ -416,7 +431,9 @@ class NotesService: Service(){
             mini.background=if(collapsed)null else bg(buttonColor)
             eye.background=null
             mini.alpha=if(collapsed).85f else 1f
-            mini.text=if(collapsed)"⌄" else "⌃"
+            mini.drawChevron=collapsed
+            mini.text=if(collapsed)"" else "⌃"
+            mini.invalidate()
             mini.includeFontPadding=!collapsed
             
             mini.translationY=0f
