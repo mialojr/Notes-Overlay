@@ -474,7 +474,7 @@ class NotesService: Service(){
                 expandedY=pp.y
                 val camera=cameraPosition()
                 collapsed=true
-                pp.x=camera.x
+                pp.x=camera.x+dp(24)+dp(2)
                 pp.y=camera.y
             }else{
                 collapsed=false
@@ -488,6 +488,7 @@ class NotesService: Service(){
             }
 
             eye.visibility=if(collapsed)View.VISIBLE else View.GONE
+            mini.visibility=if(collapsed)View.GONE else View.VISIBLE
             head.visibility=if(collapsed)View.GONE else View.VISIBLE
             body.visibility=head.visibility
 
@@ -513,21 +514,21 @@ class NotesService: Service(){
             )
 
             eye.layoutParams=LinearLayout.LayoutParams(dp(24),dp(24)).apply{
-                leftMargin=dp(2)
+                leftMargin=0
             }
 
             updateWindowMode()
             wm.updateViewLayout(panel,pp)
             if(collapsed){
                 val top=if(Build.VERSION.SDK_INT>=30)wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top else resources.getIdentifier("status_bar_height","dimen","android").let{if(it>0)resources.getDimensionPixelSize(it) else dp(32)}
-                dotParams.x=(pp.x+dp(25)-dotParams.width/2).coerceIn(0,(screenSize().x-dotParams.width).coerceAtLeast(0))
+                dotParams.x=(pp.x+dp(24)/2-dotParams.width/2).coerceIn(0,(screenSize().x-dotParams.width).coerceAtLeast(0))
                 dotParams.y=top.coerceIn(top,(screenSize().y-dotParams.height).coerceAtLeast(top))
                 if(!dot.isAttachedToWindow)wm.addView(dot,dotParams)
                 panel.post{
                     if(collapsed && dot.isAttachedToWindow){
                         val loc=IntArray(2)
-                        mini.getLocationOnScreen(loc)
-                        dotParams.x=(loc[0]+mini.width+dp(1)-dotParams.width/2).coerceIn(0,(screenSize().x-dotParams.width).coerceAtLeast(0))
+                        eye.getLocationOnScreen(loc)
+                        dotParams.x=(loc[0]+eye.width/2-dotParams.width/2).coerceIn(0,(screenSize().x-dotParams.width).coerceAtLeast(0))
                         wm.updateViewLayout(dot,dotParams)
                     }
                 }
