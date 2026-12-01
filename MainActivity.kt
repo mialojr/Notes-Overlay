@@ -186,6 +186,44 @@ class NotesService: Service(){
         }
         wm.addView(board,bp)
         createPanel()
+        if(!prefs.getBoolean("welcome_seen",false)) showGuide(true)
+    }
+
+    private fun showGuide(firstLaunch:Boolean=false){
+        dialog?.dismiss()
+        val context=ContextThemeWrapper(this,android.R.style.Theme_Material)
+        val content=TextView(context).apply{
+            textSize=15f
+            setPadding(dp(22),dp(12),dp(22),dp(16))
+            text="""Ajoute du texte, des dessins et des images par-dessus tes applications.
+
+COMMANDES RAPIDES
+⌃  Réduire le panneau.
+•  Appui simple : rouvrir le panneau.
+•  Appui long : afficher ou masquer les notes.
+
+DEUX MODES
+Focus notes : créer, modifier et déplacer les éléments.
+Focus écran : utiliser normalement ton téléphone.
+
+MODIFIER UN ÉLÉMENT
+⚙  Paramètres
+⟳  Rotation
+×  Suppression
+Poignées : redimensionnement
+
+Tu peux aussi dessiner directement sur l’écran ou capturer une partie de celui-ci pour la conserver en superposition."""
+        }
+        val scroll=ScrollView(context).apply{addView(content)}
+        dialog=AlertDialog.Builder(context)
+            .setTitle(if(firstLaunch)"Bienvenue dans Notes Overlay" else "Mode d’emploi")
+            .setView(scroll)
+            .setCancelable(!firstLaunch)
+            .setPositiveButton(if(firstLaunch)"C’est parti !" else "Fermer"){_,_->
+                if(firstLaunch)prefs.edit().putBoolean("welcome_seen",true).apply()
+            }.create()
+        dialog?.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        dialog?.show()
     }
 
     private fun bitmap(name:String):Bitmap?{
@@ -697,6 +735,7 @@ class NotesService: Service(){
 
         button("Réglages du trait"){toolSettings()}
         button("Sessions"){sessions()}
+        button("Mode d’emploi"){showGuide()}
         button("Off"){stopSelf()}
 
         pp=WindowManager.LayoutParams(
