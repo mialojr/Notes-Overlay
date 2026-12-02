@@ -729,6 +729,8 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
             <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
             <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
             <application android:label="Pixel Notes" android:icon="@mipmap/app_icon" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
               <activity android:name=".MainActivity" android:exported="true">
@@ -736,6 +738,9 @@ jobs:
               </activity>
               <service android:name=".CaptureService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
               <service android:name=".NotesService" android:exported="false"/>
+              <receiver android:name=".NotesBootReceiver" android:exported="false">
+                <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
+              </receiver>
             </application>
           </manifest>
           XML
